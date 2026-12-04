@@ -370,13 +370,26 @@ export default function AdminCategories() {
 
   return (
     <div className="flex flex-col gap-6 font-accent text-left relative text-xs text-brand-text">
-      {/* Action triggers */}
-      <div className="flex items-center justify-between border-b border-brand-border pb-4">
-        <span className="text-brand-text-muted">Manage product discovery category collections.</span>
+      {/* Page Heading & Action triggers */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-brand-border pb-4">
+        <div className="flex flex-col gap-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="font-serif text-xl md:text-2xl font-bold text-brand-text">
+              Categories Hub
+            </h1>
+            <span className="text-[10px] font-bold uppercase tracking-wider text-brand-accent bg-brand-secondary border border-brand-border px-2 py-0.5 rounded-full">
+              Admin
+            </span>
+            <span className="text-[11px] font-semibold text-brand-primary">
+              Me Nestham by Bhanni
+            </span>
+          </div>
+          <p className="text-brand-text-muted">Manage product discovery category collections.</p>
+        </div>
         {!formOpen && (
           <button 
             onClick={() => { resetForm(); setFormOpen(true); }}
-            className="bg-brand-primary text-white font-semibold px-5 py-2.5 rounded-xl hover:bg-brand-accent shadow flex items-center gap-1 cursor-pointer"
+            className="bg-brand-primary text-white font-semibold px-5 py-2.5 rounded-xl hover:bg-brand-accent shadow flex items-center gap-1 cursor-pointer self-start sm:self-auto"
           >
             <Plus size={14} /> Add Category
           </button>
@@ -422,7 +435,7 @@ export default function AdminCategories() {
 
             <div className="flex flex-col gap-2">
               <div className="flex items-center justify-between">
-                <span className="font-semibold text-brand-text">Category Image</span>
+                <span className="font-semibold text-brand-text">Category Banner Image</span>
                 <span className="text-[11px] text-brand-text-muted">JPG, JPEG, PNG, WEBP (Max 5 MB)</span>
               </div>
 
