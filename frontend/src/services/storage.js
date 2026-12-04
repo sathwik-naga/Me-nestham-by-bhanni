@@ -111,11 +111,9 @@ export function extractStoragePath(urlOrPath) {
 }
 
 /**
- * Uploads file via Express backend API (/api/admin/upload-image)
- * The backend authenticates the Admin JWT and uploads to Supabase Storage
- * using the SUPABASE_SERVICE_ROLE_KEY.
+ * Shared internal helper to validate, compress, and upload an image file via /api/admin/upload-image
  */
-export async function uploadProductImageToStorage({ file, productId = null, variantId = null, tempFolderId = null, onProgress }) {
+async function uploadImageToAdminEndpoint({ file, extraFields = {}, onProgress }) {
   const validationError = validateImageFile(file);
   if (validationError) {
     throw new Error(validationError);
@@ -133,11 +131,14 @@ export async function uploadProductImageToStorage({ file, productId = null, vari
   }
 
   const formData = new FormData();
-  const cleanBaseName = file.name.substring(0, file.name.lastIndexOf('.')) || file.name;
+  const cleanBaseName = file.name.substring(0, file.name.lastIndexOf(".")) || file.name;
   formData.append("image", blob, `${cleanBaseName}.webp`);
-  if (productId) formData.append("productId", productId);
-  if (variantId) formData.append("variantId", variantId);
-  if (tempFolderId) formData.append("tempFolderId", tempFolderId);
+
+  Object.entries(extraFields).forEach(([key, value]) => {
+    if (value !== null && value !== undefined && value !== "") {
+      formData.append(key, value);
+    }
+  });
 
   onProgress?.(60);
 
@@ -151,10 +152,10 @@ export async function uploadProductImageToStorage({ file, productId = null, vari
 
   onProgress?.(85);
 
-  const resData = await response.json();
+  const resData = await response.json().catch(() => ({}));
 
   if (!response.ok || resData.status !== "success") {
-    throw new Error(resData.message || "Failed to upload image via Express backend API.");
+    throw new Error(resData.message || `Failed to upload image (${response.status || "network error"}).`);
   }
 
   onProgress?.(100);
@@ -163,6 +164,35 @@ export async function uploadProductImageToStorage({ file, productId = null, vari
     publicUrl: resData.data.publicUrl,
     storagePath: resData.data.storagePath
   };
+}
+
+/**
+ * Uploads file via Express backend API (/api/admin/upload-image)
+ * The backend authenticates the Admin JWT and uploads to Supabase Storage
+ * using the SUPABASE_SERVICE_ROLE_KEY.
+ */
+export async function uploadProductImageToStorage({ file, productId = null, variantId = null, tempFolderId = null, onProgress }) {
+  return uploadImageToAdminEndpoint({
+    file,
+    extraFields: { productId, variantId, tempFolderId },
+    onProgress
+  });
+}
+
+/**
+ * Uploads a category banner image via Express backend API (/api/admin/upload-image)
+ * into Supabase Storage under the categories hierarchy.
+ */
+export async function uploadCategoryImageToStorage({ file, categoryId = null, tempFolderId = null, onProgress }) {
+  return uploadImageToAdminEndpoint({
+    file,
+    extraFields: {
+      categoryId,
+      tempFolderId,
+      uploadType: "category"
+    },
+    onProgress
+  });
 }
 
 /**
@@ -191,3 +221,5 @@ export async function deleteProductImageFromStorage(urlOrPath) {
     console.warn("Failed to delete image via Express backend API:", err);
   }
 }
+
+export const deleteCategoryImageFromStorage = deleteProductImageFromStorage;
