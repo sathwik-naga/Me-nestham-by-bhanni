@@ -146,8 +146,16 @@ export class EmailService {
     );
   }
 
-  async sendPaymentConfirmationEmail(to: string, customerName: string, orderId: string, transactionId: string, amountPaid: number, paymentMethod: string) {
-    const idempotencyKey = `payment_confirmation:${orderId}:${transactionId}`;
+  async sendPaymentConfirmationEmail(
+    to: string,
+    customerName: string,
+    orderId: string,
+    transactionId: string,
+    amountPaid: number,
+    paymentMethod: string,
+    customIdempotencyKey?: string
+  ) {
+    const idempotencyKey = customIdempotencyKey || `payment_confirmation:${orderId}:${transactionId}`;
     await this.enqueueEmail(
       to,
       `Payment Receipt - #${String(orderId).substring(0, 8)}`,

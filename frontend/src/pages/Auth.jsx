@@ -12,24 +12,52 @@ export default function Auth() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
 
-  const { login, signup, signInWithGoogle, authNotification, user, pending2FA, submit2FAOTP, resend2FAOTP, cancel2FA } = useAuth();
+  const { 
+    login, 
+    signup, 
+    signInWithGoogle, 
+    authNotification, 
+    user, 
+    profile, 
+    isAdmin, 
+    onboardingRequired, 
+    isProfileOnboardingRequired, 
+    pending2FA, 
+    submit2FAOTP, 
+    resend2FAOTP, 
+    cancel2FA 
+  } = useAuth();
 
-  const handleRedirect = useCallback(() => {
-    const savedRedirect = sessionStorage.getItem("redirectAfterLogin");
-    if (savedRedirect) {
-      sessionStorage.removeItem("redirectAfterLogin");
-      navigate(savedRedirect);
-    } else {
-      navigate(searchParams.get("redirect") || "/profile");
+  const handleRedirect = useCallback((targetProfile = profile) => {
+    // Automatically determine if customer needs onboarding:
+    const isUserAdmin = targetProfile?.role === "admin" || user?.role === "admin" || isAdmin;
+    const needsOnboard = targetProfile ? isProfileOnboardingRequired(targetProfile) : onboardingRequired;
+
+    if (!isUserAdmin && needsOnboard) {
+      navigate("/onboarding", { replace: true });
+      return;
     }
-  }, [navigate, searchParams]);
+
+    const savedRedirect = sessionStorage.getItem("redirectAfterLogin");
+    if (savedRedirect && !savedRedirect.startsWith("/onboarding") && !savedRedirect.startsWith("/auth")) {
+      sessionStorage.removeItem("redirectAfterLogin");
+      navigate(savedRedirect, { replace: true });
+    } else {
+      if (savedRedirect) sessionStorage.removeItem("redirectAfterLogin");
+      const redirectParam = searchParams.get("redirect");
+      const target = (redirectParam && !redirectParam.startsWith("/onboarding") && !redirectParam.startsWith("/auth"))
+        ? redirectParam
+        : "/";
+      navigate(target, { replace: true });
+    }
+  }, [navigate, searchParams, user, profile, isAdmin, onboardingRequired, isProfileOnboardingRequired]);
 
   // If already logged in, redirect
   useEffect(() => {
     if (user) {
-      handleRedirect();
+      handleRedirect(profile);
     }
-  }, [user, navigate, handleRedirect]);
+  }, [user, profile, handleRedirect]);
 
   const [activeTab, setActiveTab] = useState("login"); // login, signup, forgot
   const [showPassword, setShowPassword] = useState(false);
@@ -51,9 +79,12 @@ export default function Auth() {
     setLoading(true);
 
     try {
-      await login(loginForm.email, loginForm.password);
+      const result = await login(loginForm.email, loginForm.password);
+      if (result?.require2FA) {
+        return;
+      }
       setSuccessMsg("Login successful! Redirecting...");
-      setTimeout(() => handleRedirect(), 800);
+      setTimeout(() => handleRedirect(result?.profile), 600);
     } catch (err) {
       setErrorMsg(err.message || "Login failed.");
     } finally {
@@ -78,9 +109,9 @@ export default function Auth() {
 
     setLoading(true);
     try {
-      await signup(signupForm.name, signupForm.email, signupForm.password, signupForm.phone);
+      const result = await signup(signupForm.name, signupForm.email, signupForm.password, signupForm.phone);
       setSuccessMsg("Registration successful! Welcome to Bhanni.");
-      setTimeout(() => handleRedirect(), 1000);
+      setTimeout(() => handleRedirect(result?.profile), 800);
     } catch (err) {
       setErrorMsg(err.message || "Registration failed.");
     } finally {
@@ -376,9 +407,9 @@ export default function Auth() {
           email={pending2FA.email}
           pendingToken={pending2FA.pendingToken}
           onVerifySuccess={async (otpCode) => {
-            await submit2FAOTP(otpCode);
+            const verified = await submit2FAOTP(otpCode);
             setSuccessMsg("2FA Verification Successful! Redirecting...");
-            setTimeout(() => handleRedirect(), 500);
+            setTimeout(() => handleRedirect(verified?.profile), 500);
           }}
           onCancel={cancel2FA}
           onResendOTP={resend2FAOTP}

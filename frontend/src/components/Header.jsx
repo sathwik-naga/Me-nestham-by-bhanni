@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { Link, NavLink, useNavigate } from "react-router-dom";
 import logo from "../assets/logo.jpeg";
 import { useAuth } from "../context/AuthContext";
@@ -25,8 +25,45 @@ export default function Header({ onCartClick }) {
   const [searchQuery, setSearchQuery] = useState("");
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [profileDropdownOpen, setProfileDropdownOpen] = useState(false);
+  const [categoriesDropdownOpen, setCategoriesDropdownOpen] = useState(false);
   const [announcementDismissed, setAnnouncementDismissed] = useState(false);
   const [announcementText, setAnnouncementText] = useState("");
+  const categoriesMenuRef = useRef(null);
+  const categoriesCloseTimerRef = useRef(null);
+
+  const clearCategoriesCloseTimer = () => {
+    if (categoriesCloseTimerRef.current) {
+      clearTimeout(categoriesCloseTimerRef.current);
+      categoriesCloseTimerRef.current = null;
+    }
+  };
+
+  const handleCategoriesMouseEnter = () => {
+    clearCategoriesCloseTimer();
+    setCategoriesDropdownOpen(true);
+  };
+
+  const handleCategoriesMouseLeave = () => {
+    clearCategoriesCloseTimer();
+    categoriesCloseTimerRef.current = setTimeout(() => {
+      setCategoriesDropdownOpen(false);
+    }, 180);
+  };
+
+  useEffect(() => {
+    const handleClickOutside = (event) => {
+      if (categoriesMenuRef.current && !categoriesMenuRef.current.contains(event.target)) {
+        clearCategoriesCloseTimer();
+        setCategoriesDropdownOpen(false);
+      }
+    };
+
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => {
+      document.removeEventListener("mousedown", handleClickOutside);
+      clearCategoriesCloseTimer();
+    };
+  }, []);
 
   useEffect(() => {
     async function loadAnnouncement() {
@@ -107,28 +144,61 @@ export default function Header({ onCartClick }) {
           </NavLink>
 
           {/* Categories Mega Dropdown */}
-          <div className="relative group/menu">
-            <button className="flex items-center gap-1 hover:text-brand-primary transition-colors py-1">
+          <div
+            ref={categoriesMenuRef}
+            className="relative"
+            onMouseEnter={handleCategoriesMouseEnter}
+            onMouseLeave={handleCategoriesMouseLeave}
+          >
+            <button
+              type="button"
+              onClick={() => {
+                clearCategoriesCloseTimer();
+                setCategoriesDropdownOpen((prev) => !prev);
+              }}
+              aria-expanded={categoriesDropdownOpen}
+              aria-haspopup="true"
+              className="flex items-center gap-1 hover:text-brand-primary transition-colors py-1"
+            >
               Categories <ChevronDown size={14} />
             </button>
-            <div className="absolute top-full left-1/2 -translate-x-1/2 mt-2 w-[480px] bg-brand-card border border-brand-border rounded-xl shadow-xl opacity-0 invisible group-hover/menu:opacity-100 group-hover/menu:visible transition-all duration-300 grid grid-cols-2 p-6 gap-4">
-              {categories.map((cat) => (
-                <Link
-                  key={cat.id}
-                  to={`/categories/${cat.slug}`}
-                  className="flex items-start gap-3 p-3 rounded-lg hover:bg-brand-secondary transition-colors"
-                >
-                  <img src={cat.image} alt={cat.name} className="w-12 h-12 rounded-md object-cover" />
-                  <div>
-                    <h4 className="font-serif text-sm font-bold text-brand-primary">{cat.name}</h4>
-                    <p className="text-[11px] text-brand-text-muted line-clamp-1">{cat.description}</p>
-                  </div>
-                </Link>
-              ))}
-              <div className="col-span-2 border-t border-brand-border pt-3 mt-1 text-center">
-                <Link to="/categories" className="text-xs font-semibold text-brand-accent hover:underline">
-                  Browse All Categories &rarr;
-                </Link>
+            <div
+              className={`absolute top-full left-1/2 -translate-x-1/2 pt-2 z-50 transition-all duration-300 ${
+                categoriesDropdownOpen
+                  ? "opacity-100 visible pointer-events-auto"
+                  : "opacity-0 invisible pointer-events-none"
+              }`}
+            >
+              <div className="w-[480px] bg-brand-card border border-brand-border rounded-xl shadow-xl grid grid-cols-2 p-6 gap-4">
+                {categories.map((cat) => (
+                  <Link
+                    key={cat.id}
+                    to={`/categories/${cat.slug}`}
+                    onClick={() => {
+                      clearCategoriesCloseTimer();
+                      setCategoriesDropdownOpen(false);
+                    }}
+                    className="flex items-start gap-3 p-3 rounded-lg hover:bg-brand-secondary transition-colors"
+                  >
+                    <img src={cat.image} alt={cat.name} className="w-12 h-12 rounded-md object-cover" />
+                    <div>
+                      <h4 className="font-serif text-sm font-bold text-brand-primary">{cat.name}</h4>
+                      <p className="text-[11px] text-brand-text-muted line-clamp-1">{cat.description}</p>
+                    </div>
+                  </Link>
+                ))}
+                <div className="col-span-2 border-t border-brand-border pt-3 mt-1 text-center">
+                  <Link
+                    to="/categories"
+                    onClick={() => {
+                      clearCategoriesCloseTimer();
+                      setCategoriesDropdownOpen(false);
+                    }}
+                    className="text-xs font-semibold text-brand-accent hover:underline"
+                  >
+                    Browse All Categories &rarr;
+                  </Link>
+                </div>
               </div>
             </div>
           </div>

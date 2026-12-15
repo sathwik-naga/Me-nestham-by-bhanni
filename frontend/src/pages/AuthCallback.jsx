@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { supabase } from "../lib/supabase";
-import { useAuth } from "../context/AuthContext";
+import { useAuth, isProfileOnboardingRequired } from "../context/AuthContext";
 import logo from "../assets/logo.jpeg";
 import { Loader2, AlertCircle } from "lucide-react";
 
@@ -25,7 +25,7 @@ export default function AuthCallback() {
         }
 
         // Execute atomic profile sync
-        await syncUserProfile(session.user, session.user.app_metadata?.provider || "google");
+        const syncedProfile = await syncUserProfile(session.user, session.user.app_metadata?.provider || "google");
 
         if (!isSubscribed) return;
 
@@ -41,7 +41,7 @@ export default function AuthCallback() {
         if (document.referrer && document.referrer.includes(window.location.host)) {
           try {
             const url = new URL(document.referrer);
-            if (url.pathname !== "/auth" && url.pathname !== "/auth/callback") {
+            if (url.pathname !== "/auth" && url.pathname !== "/auth/callback" && url.pathname !== "/onboarding") {
               referrerRedirect = url.pathname + url.search;
             }
           } catch (e) {
@@ -50,7 +50,19 @@ export default function AuthCallback() {
         }
 
         const targetRoute = queryRedirect || storedRedirect || referrerRedirect || "/";
-        navigate(targetRoute, { replace: true });
+
+        // Check if customer onboarding is required
+        const isUserAdmin = syncedProfile?.role === "admin";
+        const needsOnboard = !isUserAdmin && isProfileOnboardingRequired(syncedProfile);
+
+        if (needsOnboard) {
+          if (targetRoute && targetRoute !== "/" && targetRoute !== "/onboarding") {
+            sessionStorage.setItem("redirectAfterLogin", targetRoute);
+          }
+          navigate("/onboarding", { replace: true });
+        } else {
+          navigate(targetRoute, { replace: true });
+        }
       } catch (err) {
         console.error("Error during OAuth callback processing:", err);
         if (isSubscribed) {

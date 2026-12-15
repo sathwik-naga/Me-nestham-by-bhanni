@@ -12,12 +12,15 @@ export class CategoryController {
    */
   async getAll(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
+
       const cacheKey = 'mn_cache_categories_all';
       const cached = await cacheService.get<any[]>(cacheKey);
 
       if (cached) {
         res.setHeader('X-Cache', 'HIT');
-        res.setHeader('Cache-Control', 'public, max-age=300, stale-while-revalidate=3600');
         res.status(200).json({
           status: 'success',
           results: cached.length,
@@ -27,10 +30,9 @@ export class CategoryController {
       }
 
       const categories = await categoryService.listCategories();
-      await cacheService.set(cacheKey, categories, 86400); // 24 Hours TTL
+      await cacheService.set(cacheKey, categories, 300); // 5 Minutes TTL
 
       res.setHeader('X-Cache', 'MISS');
-      res.setHeader('Cache-Control', 'public, max-age=300, stale-while-revalidate=3600');
       res.status(200).json({
         status: 'success',
         results: categories.length,
@@ -78,6 +80,7 @@ export class CategoryController {
   async update(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const category = await categoryService.updateCategory(req.params.id, req.body);
+      await cacheService.invalidateAll();
       res.status(200).json({
         status: 'success',
         data: {
@@ -95,6 +98,7 @@ export class CategoryController {
   async delete(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       await categoryService.deleteCategory(req.params.id);
+      await cacheService.invalidateAll();
       res.status(204).json({
         status: 'success',
         data: null,

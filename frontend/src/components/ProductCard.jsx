@@ -67,7 +67,7 @@ export default function ProductCard({ product }) {
               {discountPercent}% OFF
             </span>
           )}
-          {false && product.inStock && (
+          {product.isNew && product.inStock && (
             <span className="bg-brand-accent text-white text-[10px] font-bold px-2.5 py-1 rounded-full uppercase tracking-wider">
               New
             </span>

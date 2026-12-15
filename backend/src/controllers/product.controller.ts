@@ -18,6 +18,10 @@ export class ProductController {
       const filters = req.query as unknown as ProductFilters;
       const { products, count, totalPages } = await productService.listProducts(filters);
 
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
+
       res.status(200).json({
         status: 'success',
         results: products.length,
@@ -172,6 +176,7 @@ export class ProductController {
   async update(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const product = await productService.updateProduct(req.params.id, req.body);
+      await cacheService.invalidateAll();
       res.status(200).json({
         status: 'success',
         data: {
@@ -189,9 +194,79 @@ export class ProductController {
   async delete(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       await productService.deleteProduct(req.params.id);
+      await cacheService.invalidateAll();
       res.status(204).json({
         status: 'success',
         data: null,
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
+   * GET /api/products/section-orders (Public & Admin)
+   */
+  async getSectionOrders(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+      const orders = await productService.getSectionOrders();
+      res.status(200).json({
+        status: 'success',
+        data: orders,
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
+   * PUT /api/products/section-orders/:section (Admin Only)
+   */
+  async updateSectionOrder(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const rawSection = req.params.section;
+      const section = rawSection === 'bestsellers' ? 'bestsellers' : 'new_arrivals';
+      const { order } = req.body;
+
+      if (!Array.isArray(order)) {
+        res.status(400).json({ status: 'fail', message: 'order array required' });
+        return;
+      }
+
+      await productService.updateSectionOrder(section, order);
+      await cacheService.invalidateAll();
+
+      res.status(200).json({
+        status: 'success',
+        message: `Order for ${section} updated successfully`,
+        data: { section, order },
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
+   * PUT /api/products/sections/:section/batch (Admin Only)
+   */
+  async batchUpdateSection(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const rawSection = req.params.section;
+      const section = rawSection === 'bestsellers' ? 'bestsellers' : 'new_arrivals';
+      const { selectedIds, order } = req.body;
+
+      if (!Array.isArray(selectedIds)) {
+        res.status(400).json({ status: 'fail', message: 'selectedIds array required' });
+        return;
+      }
+
+      await productService.batchUpdateSection(section, { selectedIds, order });
+      await cacheService.invalidateAll();
+
+      res.status(200).json({
+        status: 'success',
+        message: `${section} products and ordering updated successfully`,
       });
     } catch (error) {
       next(error);

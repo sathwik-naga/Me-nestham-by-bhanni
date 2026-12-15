@@ -1,4 +1,4 @@
-import { getProductImageUrl } from "../../utils/imageOptimizer";
+import { getProductImageUrl } from "../../utils/imageOptimizer.js";
 
 export function mapProduct(product) {
   const resolvedImage = getProductImageUrl(product);
@@ -78,6 +78,17 @@ export function mapProduct(product) {
     };
   }) || [];
 
+  const stockNum = Number(product.stock !== undefined ? product.stock : (product.stockCount !== undefined ? product.stockCount : (product.stock_quantity !== undefined ? product.stock_quantity : 0)));
+
+  const categoryObj = product.category;
+  const categorySlug = (typeof categoryObj === 'object' && categoryObj?.slug) ? categoryObj.slug : (typeof product.category === 'string' ? product.category : "");
+  const categoryName = (typeof categoryObj === 'object' && categoryObj?.name) ? categoryObj.name : (product.categoryName || "");
+  const categoryId = product.category_id || (typeof categoryObj === 'object' && categoryObj?.id ? categoryObj.id : "");
+
+  const isBestseller = Boolean(product.bestseller ?? product.is_bestseller ?? product.isBestseller);
+  const featured = Boolean(product.featured ?? product.is_featured ?? product.isFeatured);
+  const isNew = Boolean(featured || product.is_new || product.isNew);
+
   return {
     id: product.id,
     name: product.name,
@@ -86,30 +97,40 @@ export function mapProduct(product) {
     price: Number(product.price),
     compareAtPrice: product.compare_price
       ? Number(product.compare_price)
-      : null,
+      : (product.compareAtPrice ? Number(product.compareAtPrice) : null),
 
     image: resolvedImage || images[0] || "/placeholder.png",
     image_url: resolvedImage || images[0] || "/placeholder.png",
+    featured_image: resolvedImage || images[0] || "/placeholder.png",
     images: images,
 
-    category: product.category?.slug || "",
-    categoryName: product.category?.name || "",
-    categories: product.category ? { slug: product.category.slug, name: product.category.name } : null,
+    category: categorySlug,
+    categoryName: categoryName,
+    categoryId: categoryId,
+    category_id: categoryId,
+    categories: (categorySlug || categoryName) ? { id: categoryId, slug: categorySlug, name: categoryName } : null,
 
-    rating: 5,
-    reviewCount: 0,
+    rating: product.rating !== undefined ? Number(product.rating) : 5,
+    reviewCount: product.reviewCount !== undefined ? Number(product.reviewCount) : (product.reviews_count || 0),
 
-    inStock: product.stock > 0,
-    stockCount: product.stock,
+    stock: stockNum,
+    stockCount: stockNum,
+    inStock: stockNum > 0,
 
-    isNew: product.featured || false,
-    isBestseller: product.bestseller || false,
-    featured: product.featured || false,
+    isNew: isNew,
+    isBestseller: isBestseller,
+    featured: featured,
+    bestseller: isBestseller,
 
     variants: variants,
 
     description: product.description || "",
-    shortDescription: product.short_description || product.description?.substring(0, 100) + "..."
+    shortDescription: product.short_description || product.shortDescription || (product.description ? product.description.substring(0, 100) + "..." : ""),
+
+    created_at: product.created_at,
+    updated_at: product.updated_at,
+    createdAt: product.created_at,
+    updatedAt: product.updated_at,
   };
 }
 

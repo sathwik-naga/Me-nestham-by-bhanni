@@ -5,7 +5,8 @@ import { useAuth } from "../../context/AuthContext";
 import { api } from "../../services/api";
 import { 
   LayoutDashboard, ShoppingBag, FolderTree, ClipboardList, 
-  Users, Tag, ShieldAlert, BarChart3, LogOut, ArrowLeft, User, Mail, MessageCircle, Activity, ShieldCheck
+  Users, Tag, ShieldAlert, BarChart3, LogOut, ArrowLeft, User, Mail, MessageCircle, Activity, ShieldCheck,
+  Sparkles, Star
 } from "lucide-react";
 
 export default function AdminLayout() {
@@ -42,6 +43,8 @@ export default function AdminLayout() {
     { path: "/admin/observability", label: "System Observability", icon: <Activity size={16} /> },
     { path: "/admin/audit-logs", label: "Audit Logs", icon: <ShieldCheck size={16} /> },
     { path: "/admin/products", label: "Products", icon: <ShoppingBag size={16} /> },
+    { path: "/admin/new-arrivals", label: "New Arrivals", icon: <Sparkles size={16} /> },
+    { path: "/admin/bestsellers", label: "Bestseller Items", icon: <Star size={16} /> },
     { path: "/admin/categories", label: "Categories", icon: <FolderTree size={16} /> },
     { path: "/admin/orders", label: "Orders", icon: <ClipboardList size={16} /> },
     { path: "/admin/contact-messages", label: "Contact Messages", icon: <MessageCircle size={16} />, badge: unreadContactCount },
@@ -129,6 +132,8 @@ export default function AdminLayout() {
         <header className="bg-brand-card border-b border-brand-border py-4 px-6 md:px-10 flex items-center justify-between">
           <h2 className="font-serif font-bold text-base text-brand-text">
             {location.pathname === "/admin" ? "Overview Dashboard" : 
+             location.pathname.startsWith("/admin/new-arrivals") ? "Manage New Arrivals" :
+             location.pathname.startsWith("/admin/bestsellers") ? "Manage Bestseller Items" :
              location.pathname.startsWith("/admin/products") ? "Product Management" : 
              location.pathname.startsWith("/admin/categories") ? "Categories Hub" :
              location.pathname.startsWith("/admin/orders") ? "Order Center" : 

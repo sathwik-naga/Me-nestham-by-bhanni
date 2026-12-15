@@ -17,7 +17,7 @@ export class AdminUploadController {
         throw new AppError('No image file provided for upload', 400);
       }
 
-      const { productId, variantId, tempFolderId } = req.body;
+      const { productId, variantId, categoryId, uploadType, tempFolderId } = req.body;
 
       // Clean and generate unique filename
       const cleanName = file.originalname
@@ -31,12 +31,19 @@ export class AdminUploadController {
       const ext = file.originalname.split('.').pop()?.toLowerCase() || 'webp';
       const fileName = `${cleanName}-${timestamp}-${randomSuffix}.${ext}`;
 
-      // Hierarchy: variants/{variantId}/{fileName} OR {productId}/{fileName} OR temp/{tempFolderId}/{fileName}
+      // Hierarchy: variants/{variantId}/{fileName} OR {productId}/{fileName} OR categories/{categoryId}/{fileName} OR temp/{tempFolderId}/{fileName}
       let storagePath = '';
       if (variantId && variantId !== 'null' && variantId !== 'undefined') {
         storagePath = `variants/${variantId}/${fileName}`;
       } else if (productId && productId !== 'null' && productId !== 'undefined') {
         storagePath = `${productId}/${fileName}`;
+      } else if (categoryId && categoryId !== 'null' && categoryId !== 'undefined') {
+        storagePath = `categories/${categoryId}/${fileName}`;
+      } else if (uploadType === 'category') {
+        storagePath =
+          tempFolderId && tempFolderId !== 'null' && tempFolderId !== 'undefined'
+            ? `categories/${tempFolderId}/${fileName}`
+            : `categories/${fileName}`;
       } else if (tempFolderId && tempFolderId !== 'null' && tempFolderId !== 'undefined') {
         storagePath = `temp/${tempFolderId}/${fileName}`;
       } else {

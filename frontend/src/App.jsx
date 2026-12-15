@@ -1,5 +1,5 @@
 import React, { useState, useEffect, lazy, Suspense } from "react";
-import { BrowserRouter as Router, Routes, Route, Outlet } from "react-router-dom";
+import { BrowserRouter as Router, Routes, Route, Outlet, useLocation, useNavigate } from "react-router-dom";
 import Header from "./components/Header";
 import Footer from "./components/Footer";
 import BottomNav from "./components/BottomNav";
@@ -9,6 +9,7 @@ import ProtectedRoute from "./components/ProtectedRoute";
 import CookieConsent from "./components/CookieConsent";
 import PageSkeletonLoader from "./components/Skeletons/PageSkeletonLoader";
 import useAnalytics from "./hooks/useAnalytics";
+import { useAuth, shouldRedirectToOnboarding } from "./context/AuthContext";
 import { getProducts } from "./services/supabase/products";
 import { getCategories } from "./services/supabase/categories";
 import { prefetchRoute } from "./utils/performance";
@@ -32,11 +33,14 @@ const Policies = lazy(() => import("./pages/Policies"));
 const NotFound = lazy(() => import("./pages/NotFound"));
 const ForgotPassword = lazy(() => import("./pages/ForgotPassword"));
 const ResetPassword = lazy(() => import("./pages/ResetPassword"));
+const Onboarding = lazy(() => import("./pages/Onboarding"));
 
 // Lazily loaded Admin Pages & Layout
 const AdminLayout = lazy(() => import("./pages/admin/AdminLayout"));
 const AdminDashboard = lazy(() => import("./pages/admin/AdminDashboard"));
 const AdminProducts = lazy(() => import("./pages/admin/AdminProducts"));
+const AdminNewArrivals = lazy(() => import("./pages/admin/AdminNewArrivals"));
+const AdminBestsellers = lazy(() => import("./pages/admin/AdminBestsellers"));
 const AdminCategories = lazy(() => import("./pages/admin/AdminCategories"));
 const AdminOrders = lazy(() => import("./pages/admin/AdminOrders"));
 const AdminCustomers = lazy(() => import("./pages/admin/AdminCustomers"));
@@ -50,6 +54,9 @@ const AdminObservability = lazy(() => import("./pages/admin/AdminObservability")
 // Consumer Layout Wrapper
 function StorefrontLayout() {
   const [cartDrawerOpen, setCartDrawerOpen] = useState(false);
+  const { user, profile, loading } = useAuth();
+  const location = useLocation();
+  const navigate = useNavigate();
   useAnalytics();
 
   useEffect(() => {
@@ -57,6 +64,15 @@ function StorefrontLayout() {
     prefetchRoute(() => import("./pages/Shop"));
     prefetchRoute(() => import("./pages/Categories"));
   }, []);
+
+  useEffect(() => {
+    // Direct URL protection:
+    // If an authenticated customer (not admin) has incomplete profile or address,
+    // force redirect to /onboarding from any storefront or direct page
+    if (shouldRedirectToOnboarding({ user, profile, loading, pathname: location.pathname })) {
+      navigate("/onboarding", { replace: true });
+    }
+  }, [loading, user, profile, location.pathname, navigate]);
 
   return (
     <div className="flex flex-col min-h-screen bg-brand-bg text-brand-text">
@@ -153,6 +169,7 @@ export default function App() {
                 <Profile />
               </ProtectedRoute>
             } />
+            <Route path="onboarding" element={<Onboarding />} />
             <Route path="contact" element={<Contact />} />
             <Route path="faq" element={<FAQ />} />
             <Route path="policies/:policyType" element={<Policies />} />
@@ -167,6 +184,8 @@ export default function App() {
           }>
             <Route index element={<AdminDashboard />} />
             <Route path="products" element={<AdminProducts />} />
+            <Route path="new-arrivals" element={<AdminNewArrivals />} />
+            <Route path="bestsellers" element={<AdminBestsellers />} />
             <Route path="categories" element={<AdminCategories />} />
             <Route path="orders" element={<AdminOrders />} />
             <Route path="customers" element={<AdminCustomers />} />

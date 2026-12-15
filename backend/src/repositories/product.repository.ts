@@ -1,4 +1,4 @@
-import { supabase, supabaseAdmin } from '../lib/supabase';
+import { supabaseAdmin } from '../lib/supabase';
 import { Product, ProductFilters, ProductImage, ProductVariant } from '../interfaces/product.interface';
 import { AppError } from '../middleware/error';
 import logger from '../utils/logger';
@@ -41,7 +41,7 @@ export class ProductRepository {
     let imagesMap: Record<string, any[]> = {};
 
     try {
-      const { data: optionsData, error: optionsError } = await supabase
+      const { data: optionsData, error: optionsError } = await supabaseAdmin
         .from('variant_options')
         .select('*')
         .in('variant_id', variantIds);
@@ -60,7 +60,7 @@ export class ProductRepository {
     }
 
     try {
-      const { data: imagesData, error: imagesError } = await supabase
+      const { data: imagesData, error: imagesError } = await supabaseAdmin
         .from('variant_images')
         .select('*')
         .in('variant_id', variantIds)
@@ -73,7 +73,7 @@ export class ProductRepository {
           
           let publicUrl = img.image_url;
           if (img.storage_path) {
-            const { data } = supabase.storage
+            const { data } = supabaseAdmin.storage
               .from('product-images')
               .getPublicUrl(img.storage_path);
             if (data?.publicUrl) {
@@ -139,7 +139,7 @@ export class ProductRepository {
       const end = start + limit - 1;
 
       // Construct base query joining relations
-      let query = supabase
+      let query = supabaseAdmin
         .from('products')
         .select(
           `
@@ -179,7 +179,7 @@ export class ProductRepository {
 
       // Apply text search filter across name, description, and category name
       if (filters.search) {
-        const { data: matchingCategories } = await supabase
+        const { data: matchingCategories } = await supabaseAdmin
           .from('categories')
           .select('id')
           .ilike('name', `%${filters.search}%`);
@@ -228,7 +228,7 @@ export class ProductRepository {
    */
   async getById(id: string): Promise<Product | null> {
     try {
-      const { data, error } = await supabase
+      const { data, error } = await supabaseAdmin
         .from('products')
         .select(
           `
@@ -262,7 +262,7 @@ export class ProductRepository {
    */
   async getBySlug(slug: string): Promise<Product | null> {
     try {
-      const { data, error } = await supabase
+      const { data, error } = await supabaseAdmin
         .from('products')
         .select(
           `
@@ -545,6 +545,110 @@ export class ProductRepository {
       }
     } catch (err) {
       logger.error(`Unexpected error creating variant images: ${err}`);
+    }
+  }
+
+  /**
+   * Fetch persistent section ordering from database
+   */
+  async getSectionOrder(section: 'new_arrivals' | 'bestsellers'): Promise<string[]> {
+    try {
+      const targetId = section === 'new_arrivals'
+        ? '00000000-0000-0000-0000-000000000001'
+        : '00000000-0000-0000-0000-000000000002';
+
+      const { data, error } = await supabaseAdmin
+        .from('promotion_audit_logs')
+        .select('details')
+        .eq('target_type', 'HOMEPAGE_SECTION_ORDER')
+        .eq('target_id', targetId)
+        .order('created_at', { ascending: false })
+        .limit(1);
+
+      if (!error && data && data.length > 0 && Array.isArray((data[0].details as any)?.order)) {
+        return (data[0].details as any).order as string[];
+      }
+      return [];
+    } catch (err) {
+      logger.error(`Error fetching section order for ${section}: ${err}`);
+      return [];
+    }
+  }
+
+  /**
+   * Persist section ordering in database
+   */
+  async saveSectionOrder(section: 'new_arrivals' | 'bestsellers', productIds: string[]): Promise<void> {
+    try {
+      const targetId = section === 'new_arrivals'
+        ? '00000000-0000-0000-0000-000000000001'
+        : '00000000-0000-0000-0000-000000000002';
+
+      const { error } = await supabaseAdmin
+        .from('promotion_audit_logs')
+        .insert([{
+          action: 'SET_ORDER',
+          target_type: 'HOMEPAGE_SECTION_ORDER',
+          target_id: targetId,
+          details: { section, order: productIds },
+        }]);
+
+      if (error) {
+        logger.error(`Failed to save section order for ${section}: ${error.message}`);
+      }
+    } catch (err) {
+      logger.error(`Unexpected error saving section order for ${section}: ${err}`);
+    }
+  }
+
+  /**
+   * Batch update product selection and ordering for a section
+   */
+  async batchUpdateSection(section: 'new_arrivals' | 'bestsellers', selectedIds: string[], order?: string[]): Promise<void> {
+    try {
+      const field = section === 'new_arrivals' ? 'featured' : 'bestseller';
+
+      const { data: currentSelected, error: selectErr } = await supabaseAdmin
+        .from('products')
+        .select('id')
+        .eq(field, true);
+
+      if (selectErr) {
+        logger.error(`Error finding current ${section} products: ${selectErr.message}`);
+      }
+
+      const currentIds: string[] = (currentSelected || []).map((p: any) => p.id);
+      const toDeselect = currentIds.filter((id) => !selectedIds.includes(id));
+      const toSelect = selectedIds.filter((id) => !currentIds.includes(id));
+
+      if (toDeselect.length > 0) {
+        const { error: deselectErr } = await supabaseAdmin
+          .from('products')
+          .update({ [field]: false })
+          .in('id', toDeselect);
+
+        if (deselectErr) {
+          logger.error(`Failed to deselect products from ${section}: ${deselectErr.message}`);
+        }
+      }
+
+      if (toSelect.length > 0) {
+        const { error: selectUpdateErr } = await supabaseAdmin
+          .from('products')
+          .update({ [field]: true })
+          .in('id', toSelect);
+
+        if (selectUpdateErr) {
+          logger.error(`Failed to select products for ${section}: ${selectUpdateErr.message}`);
+        }
+      }
+
+      if (order && Array.isArray(order)) {
+        await this.saveSectionOrder(section, order);
+      }
+    } catch (err) {
+      logger.error(`Error in batchUpdateSection for ${section}: ${err}`);
+      throw new AppError(`Failed to update ${section} section: ${err}`, 500);
     }
   }
 }

@@ -15,14 +15,124 @@ import {
   OTPRecord,
 } from './otp.types';
 
+const OTP_CLEANUP_MAX_ATTEMPTS = 3;
+const OTP_CLEANUP_BASE_DELAY_MS = 1000;
+const OTP_CLEANUP_MAX_JITTER_MS = 250;
+const RETRYABLE_HTTP_STATUSES = new Set([
+  408, 429, 500, 502, 503, 504, 520, 521, 522, 523, 524, 525, 526,
+]);
+const RETRYABLE_NETWORK_CODES = new Set([
+  'ECONNRESET',
+  'ECONNREFUSED',
+  'ETIMEDOUT',
+  'ESOCKETTIMEDOUT',
+  'EHOSTUNREACH',
+  'ENETUNREACH',
+  'ENOTFOUND',
+  'EAI_AGAIN',
+  'EPIPE',
+  'UND_ERR_CONNECT_TIMEOUT',
+  'UND_ERR_HEADERS_TIMEOUT',
+  'UND_ERR_BODY_TIMEOUT',
+  'UND_ERR_SOCKET',
+  'ABORT_ERR',
+]);
+
+interface OTPServiceOptions {
+  dbClient?: typeof supabaseAdmin;
+  scheduleCleanup?: boolean;
+  sleepFn?: (ms: number) => Promise<void>;
+}
+
+function defaultSleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function sanitizeDiagnosticMessage(rawMessage: unknown): string {
+  const text = typeof rawMessage === 'string' ? rawMessage : String(rawMessage || 'Unknown error');
+  return text
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)?/g, '[REDACTED_JWT]')
+    .replace(/\b(apikey|api_key|token|secret|password|authorization)=([^&\s]+)/gi, '$1=[REDACTED]')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 200);
+}
+
+function extractHttpStatus(err: any): number | null {
+  const candidates = [err?.status, err?.statusCode, err?.cause?.status, err?.cause?.statusCode];
+  for (const candidate of candidates) {
+    if (typeof candidate === 'number' && Number.isInteger(candidate) && candidate >= 100 && candidate <= 599) {
+      return candidate;
+    }
+  }
+  const msg = typeof err?.message === 'string' ? err.message : '';
+  const match = msg.match(/\b(?:cloudflare\s+|http\s+)?(401|403|404|408|429|500|502|503|504|52[0-6])\b/i);
+  return match ? Number(match[1]) : null;
+}
+
+function classifyCleanupFailure(err: any): {
+  httpStatus: number | null;
+  errorCode: string | null;
+  retryable: boolean;
+  sanitizedMessage: string;
+} {
+  const httpStatus = extractHttpStatus(err);
+  const rawCode = err?.code || err?.cause?.code || null;
+  const errorCode = typeof rawCode === 'string' ? rawCode : null;
+  const sanitizedMessage = sanitizeDiagnosticMessage(err?.message);
+
+  // Never retry deterministic client 4xx errors (e.g., 400, 401, 403, 404, 422)
+  if (httpStatus !== null && httpStatus >= 400 && httpStatus < 500 && httpStatus !== 408 && httpStatus !== 429) {
+    return { httpStatus, errorCode, retryable: false, sanitizedMessage };
+  }
+
+  // Retry approved transient HTTP statuses (including Cloudflare 526)
+  if (httpStatus !== null && RETRYABLE_HTTP_STATUSES.has(httpStatus)) {
+    return { httpStatus, errorCode, retryable: true, sanitizedMessage };
+  }
+
+  // Retry transient network / timeout errors
+  if (errorCode && RETRYABLE_NETWORK_CODES.has(errorCode.toUpperCase())) {
+    return { httpStatus, errorCode, retryable: true, sanitizedMessage };
+  }
+
+  const lowerMsg = sanitizedMessage.toLowerCase();
+  const hasTransientNetworkMsg =
+    lowerMsg.includes('fetch failed') ||
+    lowerMsg.includes('network') ||
+    lowerMsg.includes('timeout') ||
+    lowerMsg.includes('timed out') ||
+    lowerMsg.includes('socket hang up') ||
+    lowerMsg.includes('econnreset') ||
+    lowerMsg.includes('etimedout');
+
+  return {
+    httpStatus,
+    errorCode,
+    retryable: hasTransientNetworkMsg,
+    sanitizedMessage,
+  };
+}
+
 export class OTPService {
+  private static scheduledCleanupTimer: NodeJS.Timeout | null = null;
+  private static cleanupInFlightPromise: Promise<number> | null = null;
+
   private mailTransporter: nodemailer.Transporter | null = null;
   private resendClient: Resend | null = null;
-  private cleanupTimer: NodeJS.Timeout | null = null;
+  private dbClient: typeof supabaseAdmin;
+  private sleepFn: (ms: number) => Promise<void>;
 
-  constructor() {
+  constructor(options: OTPServiceOptions = {}) {
+    this.dbClient = options.dbClient || supabaseAdmin;
+    this.sleepFn = options.sleepFn || defaultSleep;
     this.initEmailTransports();
-    this.startScheduledCleanup();
+
+    const shouldSchedule = options.scheduleCleanup ?? process.env.NODE_ENV !== 'test';
+    if (shouldSchedule) {
+      OTPService.startScheduledCleanup();
+    }
   }
 
   /**
@@ -50,47 +160,133 @@ export class OTPService {
   }
 
   /**
-   * Automatic background cleanup job running every 6 hours
+   * Automatic background cleanup job running every 6 hours (singleton timer across OTPService instances).
+   * Uses a stateless callback so no OTPService instance is retained by the static timer.
    */
-  private startScheduledCleanup(): void {
+  public static startScheduledCleanup(): void {
+    if (OTPService.scheduledCleanupTimer) {
+      return;
+    }
     const SIX_HOURS = 6 * 60 * 60 * 1000;
-    this.cleanupTimer = setInterval(() => {
-      this.cleanupExpiredOTPs().catch((err) => {
-        logger.error(`Automated OTP cleanup background job error: ${err.message}`);
+    OTPService.scheduledCleanupTimer = setInterval(() => {
+      OTPService.runCleanupOnce(supabaseAdmin, defaultSleep).catch((err) => {
+        logger.error(`Automated OTP cleanup background job error: ${sanitizeDiagnosticMessage(err?.message)}`);
       });
     }, SIX_HOURS);
+    OTPService.scheduledCleanupTimer.unref?.();
   }
 
   /**
-   * Clean up expired OTPs and verified OTP records older than 24 hours
+   * Controlled teardown for the singleton background OTP cleanup timer.
+   * Intentionally preserves any active in-flight cleanup promise so callers finish cleanly.
+   */
+  public static stopScheduledCleanup(): void {
+    if (OTPService.scheduledCleanupTimer) {
+      clearInterval(OTPService.scheduledCleanupTimer);
+      OTPService.scheduledCleanupTimer = null;
+    }
+  }
+
+  private static async handleCleanupFailure(
+    rawErr: any,
+    attempt: number,
+    sleepFn: (ms: number) => Promise<void>
+  ): Promise<boolean> {
+    const failure = classifyCleanupFailure(rawErr);
+    if (failure.retryable && attempt < OTP_CLEANUP_MAX_ATTEMPTS) {
+      const backoffMs =
+        OTP_CLEANUP_BASE_DELAY_MS * Math.pow(2, attempt - 1) +
+        Math.floor(Math.random() * OTP_CLEANUP_MAX_JITTER_MS);
+      logger.warn(
+        `Transient error cleaning up expired email OTP records; retrying (${JSON.stringify({
+          operation: 'cleanup_expired_email_otps',
+          table: 'email_otps',
+          attempt,
+          maxAttempts: OTP_CLEANUP_MAX_ATTEMPTS,
+          httpStatus: failure.httpStatus,
+          errorCode: failure.errorCode,
+          retryDelayMs: backoffMs,
+          message: failure.sanitizedMessage,
+        })})`
+      );
+      await sleepFn(backoffMs);
+      return true;
+    }
+
+    logger.error(
+      `Error cleaning up expired email OTP records (${JSON.stringify({
+        operation: 'cleanup_expired_email_otps',
+        table: 'email_otps',
+        attempt,
+        maxAttempts: OTP_CLEANUP_MAX_ATTEMPTS,
+        retryable: failure.retryable,
+        httpStatus: failure.httpStatus,
+        errorCode: failure.errorCode,
+        message: failure.sanitizedMessage,
+      })})`
+    );
+    return false;
+  }
+
+  private static async runCleanupOnce(
+    dbClient: typeof supabaseAdmin,
+    sleepFn: (ms: number) => Promise<void>
+  ): Promise<number> {
+    if (OTPService.cleanupInFlightPromise) {
+      return OTPService.cleanupInFlightPromise;
+    }
+
+    const executeCleanup = async (): Promise<number> => {
+      for (let attempt = 1; attempt <= OTP_CLEANUP_MAX_ATTEMPTS; attempt++) {
+        let failureObj: any = null;
+        try {
+          const now = new Date();
+          const oneHourAgo = new Date(now.getTime() - 60 * 60 * 1000).toISOString();
+          const twentyFourHoursAgo = new Date(now.getTime() - 24 * 60 * 60 * 1000).toISOString();
+
+          // Delete expired unverified records older than 1 hour or verified records older than 24 hours
+          const { data, error } = await dbClient
+            .from('email_otps')
+            .delete()
+            .or(`expires_at.lt.${oneHourAgo},and(is_verified.eq.true,updated_at.lt.${twentyFourHoursAgo})`)
+            .select('id');
+
+          if (!error) {
+            const deletedCount = data ? data.length : 0;
+            if (deletedCount > 0) {
+              logger.info(`Automated OTP Cleanup: Cleaned ${deletedCount} stale/expired OTP records.`);
+            }
+            return deletedCount;
+          }
+
+          failureObj = error;
+        } catch (err: any) {
+          failureObj = err;
+        }
+
+        const shouldRetry = await OTPService.handleCleanupFailure(failureObj, attempt, sleepFn);
+        if (!shouldRetry) {
+          return 0;
+        }
+      }
+
+      return 0;
+    };
+
+    OTPService.cleanupInFlightPromise = executeCleanup().finally(() => {
+      OTPService.cleanupInFlightPromise = null;
+    });
+
+    return OTPService.cleanupInFlightPromise;
+  }
+
+  /**
+   * Clean up expired OTPs and verified OTP records older than 24 hours.
+   * Retries bounded transient failures (including Cloudflare 526 and network timeouts)
+   * without leaking sensitive credentials or throwing unhandled rejections.
    */
   public async cleanupExpiredOTPs(): Promise<number> {
-    try {
-      const now = new Date();
-      const oneHourAgo = new Date(now.getTime() - 60 * 60 * 1000).toISOString();
-      const twentyFourHoursAgo = new Date(now.getTime() - 24 * 60 * 60 * 1000).toISOString();
-
-      // Delete expired unverified records older than 1 hour or verified records older than 24 hours
-      const { data, error } = await supabaseAdmin
-        .from('email_otps')
-        .delete()
-        .or(`expires_at.lt.${oneHourAgo},and(is_verified.eq.true,updated_at.lt.${twentyFourHoursAgo})`)
-        .select('id');
-
-      if (error) {
-        logger.error(`Error cleaning up expired email OTP records: ${error.message}`);
-        return 0;
-      }
-
-      const deletedCount = data ? data.length : 0;
-      if (deletedCount > 0) {
-        logger.info(`Automated OTP Cleanup: Cleaned ${deletedCount} stale/expired OTP records.`);
-      }
-      return deletedCount;
-    } catch (err: any) {
-      logger.error(`Cleanup OTP exception: ${err.message}`);
-      return 0;
-    }
+    return OTPService.runCleanupOnce(this.dbClient, this.sleepFn);
   }
 
   /**

@@ -30,6 +30,7 @@ export default function AdminProducts() {
   const [compareAtPrice, setCompareAtPrice] = useState("");
   const [images, setImages] = useState([]);
   const [stockCount, setStockCount] = useState(10);
+  const [isFeatured, setIsFeatured] = useState(true);
   const [isBestseller, setIsBestseller] = useState(false);
   
   // Image Upload System State
@@ -66,12 +67,12 @@ export default function AdminProducts() {
   const [generatingDescription, setGeneratingDescription] = useState(false);
   const [generatingSEO, setGeneratingSEO] = useState(false);
 
-  const loadProductsAndCategories = async () => {
+  const loadProductsAndCategories = async (force = false) => {
     try {
       setLoading(true);
       const [prodsData, catsData] = await Promise.all([
-        getProducts(),
-        getCategories()
+        getProducts(force),
+        getCategories(force)
       ]);
       setProducts(prodsData || []);
       setCategories(catsData || []);
@@ -86,7 +87,7 @@ export default function AdminProducts() {
   };
 
   useEffect(() => {
-    loadProductsAndCategories();
+    loadProductsAndCategories(false);
   }, []);
 
   const resetForm = () => {
@@ -102,6 +103,7 @@ export default function AdminProducts() {
     setLightboxUrl(null);
     setReplaceIndex(null);
     setStockCount(10);
+    setIsFeatured(true);
     setIsBestseller(false);
     setVariantSku("");
     setVariantPrice(500);
@@ -148,8 +150,9 @@ export default function AdminProducts() {
     setLightboxUrl(null);
     setReplaceIndex(null);
 
-    setStockCount(prod.stockCount || 0);
-    setIsBestseller(prod.isBestseller || false);
+    setStockCount(prod.stockCount !== undefined ? prod.stockCount : (prod.stock || 0));
+    setIsFeatured(prod.featured ?? prod.isNew ?? true);
+    setIsBestseller(prod.isBestseller || prod.bestseller || false);
     setProductVariants(prod.variants || []);
     setMetaTitle(prod.seo?.metaTitle || "");
     setMetaDescription(prod.seo?.metaDescription || "");
@@ -163,10 +166,12 @@ export default function AdminProducts() {
         await deleteProduct(id);
         
         // Sync local storage cache to keep storefront updated
-        const allProdsMapped = await getProducts();
-        localStorage.setItem("mn_products", JSON.stringify(allProdsMapped));
+        const allProdsMapped = await getProducts(true);
+        if (typeof window !== "undefined" && window.localStorage) {
+          localStorage.setItem("mn_products", JSON.stringify(allProdsMapped));
+        }
 
-        await loadProductsAndCategories();
+        await loadProductsAndCategories(true);
         alert("Product deleted successfully.");
       } catch (err) {
         alert(err.message || "Failed to delete product.");
@@ -648,7 +653,7 @@ export default function AdminProducts() {
       compare_price: compareAtPrice ? Number(compareAtPrice) : null,
       stock: productVariants.length > 0 ? productVariants.reduce((sum, v) => sum + Number(v.stock), 0) : Number(stockCount),
       is_active: true,
-      featured: editingProduct ? (editingProduct.featured || false) : false,
+      featured: isFeatured,
       bestseller: isBestseller,
       image_url: imageUrls[0] || null,
       images: imageUrls.map((url, idx) => ({
@@ -681,10 +686,12 @@ export default function AdminProducts() {
       }
       
       // Update local storage cache to keep storefront updated instantly
-      const allProdsMapped = await getProducts();
-      localStorage.setItem("mn_products", JSON.stringify(allProdsMapped));
+      const allProdsMapped = await getProducts(true);
+      if (typeof window !== "undefined" && window.localStorage) {
+        localStorage.setItem("mn_products", JSON.stringify(allProdsMapped));
+      }
 
-      await loadProductsAndCategories();
+      await loadProductsAndCategories(true);
       setFormOpen(false);
       resetForm();
     } catch (err) {
@@ -800,15 +807,31 @@ export default function AdminProducts() {
                 </div>
               )}
 
-              <div className="flex items-center gap-2 border-t pt-3 mt-1">
-                <input
-                  type="checkbox"
-                  id="bestsellerCheck"
-                  checked={isBestseller}
-                  onChange={(e) => setIsBestseller(e.target.checked)}
-                  className="w-4 h-4 accent-brand-primary"
-                />
-                <label htmlFor="bestsellerCheck" className="font-semibold cursor-pointer select-none">Bestseller Badge</label>
+              <div className="flex flex-col gap-2 border-t pt-3 mt-1">
+                <div className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    id="featuredCheck"
+                    checked={isFeatured}
+                    onChange={(e) => setIsFeatured(e.target.checked)}
+                    className="w-4 h-4 accent-brand-primary"
+                  />
+                  <label htmlFor="featuredCheck" className="font-semibold cursor-pointer select-none">
+                    Featured / New Arrival
+                  </label>
+                </div>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    id="bestsellerCheck"
+                    checked={isBestseller}
+                    onChange={(e) => setIsBestseller(e.target.checked)}
+                    className="w-4 h-4 accent-brand-primary"
+                  />
+                  <label htmlFor="bestsellerCheck" className="font-semibold cursor-pointer select-none">
+                    Bestseller Badge
+                  </label>
+                </div>
               </div>
             </div>
 
