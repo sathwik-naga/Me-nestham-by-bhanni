@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../../services/api';
+import { mapProduct } from '../../services/supabase/adapters';
 import { Search, X, TrendingUp, Clock, ArrowRight } from 'lucide-react';
 
 export default function SearchModal({ isOpen, onClose }) {
@@ -45,7 +46,7 @@ export default function SearchModal({ isOpen, onClose }) {
       try {
         const response = await api.get(`/products?search=${encodeURIComponent(query.trim())}&limit=6`);
         if (response && response.data && response.data.products) {
-          setResults(response.data.products);
+          setResults(response.data.products.map(mapProduct));
         }
       } catch (err) {
         console.error('Instant search error:', err);
@@ -135,7 +136,7 @@ export default function SearchModal({ isOpen, onClose }) {
                   >
                     <div className="flex items-center gap-3">
                       <img
-                        src={product.image || '/placeholder.png'}
+                        src={product.image || product.image_url || product.featured_image || '/placeholder.png'}
                         alt={product.name}
                         className="w-12 h-12 object-cover rounded-xl border border-brand-border"
                       />

@@ -1,4 +1,4 @@
-import { supabase, supabaseAdmin } from '../lib/supabase';
+import { supabaseAdmin } from '../lib/supabase';
 import { Category } from '../interfaces/product.interface';
 import { AppError } from '../middleware/error';
 import logger from '../utils/logger';
@@ -9,14 +9,14 @@ export class CategoryRepository {
    */
   async getAll(): Promise<Category[]> {
     try {
-      const { data, error } = await supabase
+      const { data, error } = await supabaseAdmin
         .from('categories')
         .select('*, products(count)')
         .order('name', { ascending: true });
 
       if (error) {
         logger.warn(`Querying categories with products(count) failed, falling back: ${error.message}`);
-        const { data: fallbackData, error: fallbackError } = await supabase
+        const { data: fallbackData, error: fallbackError } = await supabaseAdmin
           .from('categories')
           .select('*')
           .order('name', { ascending: true });
@@ -46,7 +46,7 @@ export class CategoryRepository {
    */
   async getById(id: string): Promise<Category | null> {
     try {
-      const { data, error } = await supabase
+      const { data, error } = await supabaseAdmin
         .from('categories')
         .select('*')
         .eq('id', id)
@@ -71,7 +71,7 @@ export class CategoryRepository {
    */
   async getBySlug(slug: string): Promise<Category | null> {
     try {
-      const { data, error } = await supabase
+      const { data, error } = await supabaseAdmin
         .from('categories')
         .select('*')
         .eq('slug', slug)

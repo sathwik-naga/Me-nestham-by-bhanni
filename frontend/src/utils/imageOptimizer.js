@@ -199,6 +199,7 @@ export function normalizeProductUrl(url = "", fallback = "/placeholder.png") {
   if (!url || typeof url !== "string") return fallback;
   const trimmed = url.trim();
   if (!trimmed || trimmed === "null" || trimmed === "undefined") return fallback;
+  if (trimmed.startsWith("file://") || trimmed.startsWith("blob:null")) return fallback;
 
   // Local static asset
   if (trimmed.startsWith("/") || trimmed.startsWith("./")) {

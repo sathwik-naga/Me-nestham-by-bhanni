@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { useParams, Link, useNavigate } from "react-router-dom";
-import { getProducts } from "../services/supabase/products";
+import { getProducts, getProductByIdOrSlug } from "../services/supabase/products";
 import { useCart } from "../context/CartContext";
 import { useWishlist } from "../context/WishlistContext";
 import ProductCard from "../components/ProductCard";
@@ -46,7 +46,11 @@ export default function ProductDetail() {
     async function loadProduct() {
       try {
         const products = await getProducts();
-        const foundProduct = products.find((p) => p.slug === slug);
+        let foundProduct = products.find((p) => p.slug === slug || p.id === slug);
+
+        if (!foundProduct) {
+          foundProduct = await getProductByIdOrSlug(slug);
+        }
 
         if (foundProduct) {
           setProduct(foundProduct);
@@ -54,7 +58,7 @@ export default function ProductDetail() {
           setRelatedProducts(
             products
               .filter(
-                p => p.category === foundProduct.category && p.id !== foundProduct.id
+                p => (p.category === foundProduct.category || p.categoryId === foundProduct.categoryId) && p.id !== foundProduct.id
               )
               .slice(0, 4)
           );

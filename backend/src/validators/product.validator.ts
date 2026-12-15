@@ -3,7 +3,7 @@ import { z } from 'zod';
 export const productQuerySchema = z.object({
   query: z.object({
     page: z.coerce.number().int().min(1).default(1),
-    limit: z.coerce.number().int().min(1).max(100).default(12),
+    limit: z.coerce.number().int().min(1).max(500).default(12),
     categoryId: z.string().uuid('Invalid category ID format').optional(),
     minPrice: z.coerce.number().min(0).optional(),
     maxPrice: z.coerce.number().min(0).optional(),
@@ -14,7 +14,7 @@ export const productQuerySchema = z.object({
 });
 
 const imageSchema = z.object({
-  image_url: z.string().url('Please provide a valid image URL'),
+  image_url: z.string().min(1, 'Please provide a valid image URL'),
   is_featured: z.boolean().default(false),
   position: z.number().int().default(0),
 });
@@ -55,7 +55,7 @@ export const createProductSchema = z.object({
     is_active: z.boolean().default(true),
     featured: z.boolean().default(false), // DB column featured
     bestseller: z.boolean().default(false), // DB column bestseller
-    image_url: z.string().url('Invalid image URL').optional().nullable(), // DB column image_url
+    image_url: z.string().min(1, 'Invalid image URL').optional().nullable(), // DB column image_url
     images: z.array(imageSchema).optional(),
     variants: z.array(variantSchema).optional(),
   }),

@@ -26,20 +26,36 @@ export default function CategoryDetail() {
   const [products, setProducts] = useState([]);
 
   useEffect(() => {
-    getCategories()
-      .then((data) => {
-        setCategories(Array.isArray(data) ? data : []);
-      })
-      .catch(() => setCategories([]));
+    const loadCategoryData = (force = false) => {
+      getCategories(force)
+        .then((data) => {
+          setCategories(Array.isArray(data) ? data : []);
+        })
+        .catch(() => setCategories([]));
 
-    getProducts()
-      .then((data) => {
-        setProducts(Array.isArray(data) ? data : []);
-      })
-      .catch(() => setProducts([]));
+      getProducts(force)
+        .then((data) => {
+          setProducts(Array.isArray(data) ? data : []);
+        })
+        .catch(() => setProducts([]));
+    };
+
+    loadCategoryData(false);
+
+    const handleUpdate = () => {
+      loadCategoryData(true);
+    };
+
+    window.addEventListener("mn_products_updated", handleUpdate);
+    window.addEventListener("mn_categories_updated", handleUpdate);
+
+    return () => {
+      window.removeEventListener("mn_products_updated", handleUpdate);
+      window.removeEventListener("mn_categories_updated", handleUpdate);
+    };
   }, []);
 
-  const currentCategory = categories.find(c => c.slug === slug);
+  const currentCategory = categories.find(c => c.slug === slug || c.id === slug);
 
   // Sync category scroll states
   useEffect(() => {
@@ -66,7 +82,13 @@ export default function CategoryDetail() {
   };
 
   // Perform search + filtering
-  let displayProducts = products.filter(p => p.category === slug);
+  let displayProducts = products.filter(
+    p =>
+      p.category === slug ||
+      p.categories?.slug === slug ||
+      p.categoryId === currentCategory?.id ||
+      p.category_id === currentCategory?.id
+  );
 
   // Filter: Price
   displayProducts = displayProducts.filter(p => p.price <= maxPrice);
@@ -78,7 +100,9 @@ export default function CategoryDetail() {
 
   // Filter: Availability
   if (inStockOnly) {
-    displayProducts = displayProducts.filter(p => p.inStock);
+    displayProducts = displayProducts.filter(
+      p => (p.stock !== undefined ? p.stock : (p.stockCount || 0)) > 0 || p.inStock
+    );
   }
 
   // Sorting
@@ -87,7 +111,12 @@ export default function CategoryDetail() {
   } else if (sortOrder === "price-desc") {
     displayProducts.sort((a, b) => b.price - a.price);
   } else if (sortOrder === "newest") {
-    displayProducts.sort((a, b) => (b.isNew ? 1 : 0) - (a.isNew ? 1 : 0));
+    displayProducts.sort((a, b) => {
+      const timeB = new Date(b.created_at || b.createdAt || 0).getTime();
+      const timeA = new Date(a.created_at || a.createdAt || 0).getTime();
+      if (timeB !== timeA) return timeB - timeA;
+      return (b.isNew ? 1 : 0) - (a.isNew ? 1 : 0);
+    });
   } else if (sortOrder === "rating") {
     displayProducts.sort((a, b) => b.rating - a.rating);
   } else if (sortOrder === "bestsellers") {

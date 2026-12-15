@@ -32,14 +32,51 @@ export class ProductService {
     return { products, count, totalPages };
   }
 
+  private applyOrder(products: Product[], orderedIds: string[]): Product[] {
+    if (!orderedIds || orderedIds.length === 0) return products;
+    const orderMap = new Map<string, number>();
+    orderedIds.forEach((id, index) => {
+      orderMap.set(id, index);
+    });
+
+    return [...products].sort((a, b) => {
+      const idxA = orderMap.has(a.id) ? orderMap.get(a.id)! : 999999;
+      const idxB = orderMap.has(b.id) ? orderMap.get(b.id)! : 999999;
+      return idxA - idxB;
+    });
+  }
+
   async getFeaturedProducts(limit = 8): Promise<Product[]> {
-    const { products } = await this.productRepository.getProducts({ isFeatured: true, limit });
-    return products;
+    const { products } = await this.productRepository.getProducts({ isFeatured: true, limit: 100 });
+    const order = await this.productRepository.getSectionOrder('new_arrivals');
+    const sorted = this.applyOrder(products, order);
+    return sorted.slice(0, limit);
   }
 
   async getBestsellerProducts(limit = 8): Promise<Product[]> {
-    const { products } = await this.productRepository.getProducts({ isBestseller: true, limit });
-    return products;
+    const { products } = await this.productRepository.getProducts({ isBestseller: true, limit: 100 });
+    const order = await this.productRepository.getSectionOrder('bestsellers');
+    const sorted = this.applyOrder(products, order);
+    return sorted.slice(0, limit);
+  }
+
+  async getSectionOrders(): Promise<{ newArrivals: string[]; bestsellers: string[] }> {
+    const [newArrivals, bestsellers] = await Promise.all([
+      this.productRepository.getSectionOrder('new_arrivals'),
+      this.productRepository.getSectionOrder('bestsellers'),
+    ]);
+    return { newArrivals, bestsellers };
+  }
+
+  async updateSectionOrder(section: 'new_arrivals' | 'bestsellers', productIds: string[]): Promise<void> {
+    await this.productRepository.saveSectionOrder(section, productIds);
+  }
+
+  async batchUpdateSection(
+    section: 'new_arrivals' | 'bestsellers',
+    payload: { selectedIds: string[]; order?: string[] }
+  ): Promise<void> {
+    await this.productRepository.batchUpdateSection(section, payload.selectedIds, payload.order);
   }
 
   async getNewProducts(limit = 8): Promise<Product[]> {

@@ -41,11 +41,11 @@ export default function Shop() {
   }, [categoryParam]);
 
 useEffect(() => {
-  async function loadData() {
+  async function loadData(force = false) {
     try {
       const [productData, categoryData] = await Promise.all([
-        getProducts(),
-        getCategories(),
+        getProducts(force),
+        getCategories(force),
       ]);
 
       setProducts(productData || []);
@@ -55,7 +55,19 @@ useEffect(() => {
     }
   }
 
-  loadData();
+  loadData(false);
+
+  const handleUpdate = () => {
+    loadData(true);
+  };
+
+  window.addEventListener("mn_products_updated", handleUpdate);
+  window.addEventListener("mn_categories_updated", handleUpdate);
+
+  return () => {
+    window.removeEventListener("mn_products_updated", handleUpdate);
+    window.removeEventListener("mn_categories_updated", handleUpdate);
+  };
 }, []);
 
   // Handle local parameter triggers
@@ -84,15 +96,19 @@ useEffect(() => {
   // If a keyword query is present, run smart semantic search simulation
   if (queryParam) {
     displayProducts = displayProducts.filter((product) =>
-  product.name.toLowerCase().includes(queryParam.toLowerCase())
-);
+      product.name.toLowerCase().includes(queryParam.toLowerCase())
+    );
   }
 
   // Filter: Category
   if (selectedCategory) {
     displayProducts = displayProducts.filter(
-  (p) => p.categories?.slug === selectedCategory
-);
+      (p) =>
+        p.categories?.slug === selectedCategory ||
+        p.category === selectedCategory ||
+        p.categoryId === selectedCategory ||
+        p.category_id === selectedCategory
+    );
   }
 
   // Filter: Price
@@ -105,7 +121,9 @@ useEffect(() => {
 
   // Filter: Availability
   if (inStockOnly) {
-    displayProducts = displayProducts.filter(p => p.stock > 0);
+    displayProducts = displayProducts.filter(
+      p => (p.stock !== undefined ? p.stock : (p.stockCount || 0)) > 0 || p.inStock
+    );
   }
 
   // Sorting
@@ -114,7 +132,12 @@ useEffect(() => {
   } else if (sortOrder === "price-desc") {
     displayProducts.sort((a, b) => b.price - a.price);
   } else if (sortOrder === "newest") {
-    displayProducts.sort((a, b) => (b.isNew ? 1 : 0) - (a.isNew ? 1 : 0));
+    displayProducts.sort((a, b) => {
+      const timeB = new Date(b.created_at || b.createdAt || 0).getTime();
+      const timeA = new Date(a.created_at || a.createdAt || 0).getTime();
+      if (timeB !== timeA) return timeB - timeA;
+      return (b.isNew ? 1 : 0) - (a.isNew ? 1 : 0);
+    });
   } else if (sortOrder === "rating") {
     displayProducts.sort((a, b) => b.rating - a.rating);
   } else if (sortOrder === "bestsellers") {

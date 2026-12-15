@@ -12,6 +12,23 @@ router.get('/', validate(productQuerySchema), (req, res, next) => productControl
 router.get('/featured', (req, res, next) => productController.getFeatured(req, res, next));
 router.get('/bestsellers', (req, res, next) => productController.getBestsellers(req, res, next));
 router.get('/new', (req, res, next) => productController.getNew(req, res, next));
+router.get('/section-orders', (req, res, next) => productController.getSectionOrders(req, res, next));
+
+// Admin Section Ordering and Batch Routes
+router.put(
+  '/section-orders/:section',
+  authMiddleware,
+  roleMiddleware('admin'),
+  (req, res, next) => productController.updateSectionOrder(req, res, next)
+);
+
+router.put(
+  '/sections/:section/batch',
+  authMiddleware,
+  roleMiddleware('admin'),
+  (req, res, next) => productController.batchUpdateSection(req, res, next)
+);
+
 router.get('/:idOrSlug', (req, res, next) => productController.getByIdOrSlug(req, res, next));
 
 // Admin Protected Routes

@@ -11,7 +11,7 @@ import SEO from "../components/SEO/SEO";
 import { generateOrganizationSchema, generateWebsiteSchema } from "../utils/seo";
 import { deduplicatedFetch } from "../utils/performance";
 import { getCategories } from "../services/supabase/categories";
-import { getProducts } from "../services/supabase/products";
+import { getProducts, getSectionOrders } from "../services/supabase/products";
 import { getCategoryImageUrl } from "../utils/imageOptimizer";
 import OptimizedImage from "../components/Common/OptimizedImage";
 
@@ -115,30 +115,75 @@ function FlashSaleSection() {
 export default function Home() {
   const [categories, setCategories] = useState([]);
   const [products, setProducts] = useState([]);
+  const [sectionOrders, setSectionOrders] = useState({ newArrivals: [], bestsellers: [] });
   const jsonLd = [generateOrganizationSchema(), generateWebsiteSchema()];
 
   // Background revalidation for fresh category & product metadata
   useEffect(() => {
-    getCategories()
-      .then((fresh) => {
-        setCategories(Array.isArray(fresh) ? fresh : []);
-      })
-      .catch(() => {
-        setCategories([]);
-      });
+    const fetchCatalog = (force = false) => {
+      getCategories(force)
+        .then((fresh) => {
+          setCategories(Array.isArray(fresh) ? fresh : []);
+        })
+        .catch(() => {
+          setCategories([]);
+        });
 
-    getProducts()
-      .then((fresh) => {
-        setProducts(Array.isArray(fresh) ? fresh : []);
-      })
-      .catch(() => {
-        setProducts([]);
-      });
+      getProducts(force)
+        .then((fresh) => {
+          setProducts(Array.isArray(fresh) ? fresh : []);
+        })
+        .catch(() => {
+          setProducts([]);
+        });
+
+      getSectionOrders()
+        .then((orders) => {
+          if (orders) {
+            setSectionOrders({
+              newArrivals: orders.newArrivals || [],
+              bestsellers: orders.bestsellers || [],
+            });
+          }
+        })
+        .catch(() => {});
+    };
+
+    fetchCatalog(false);
+
+    const handleUpdate = () => {
+      fetchCatalog(true);
+    };
+
+    window.addEventListener("mn_products_updated", handleUpdate);
+    window.addEventListener("mn_categories_updated", handleUpdate);
+
+    return () => {
+      window.removeEventListener("mn_products_updated", handleUpdate);
+      window.removeEventListener("mn_categories_updated", handleUpdate);
+    };
   }, []);
 
-  // Filter lists
-  const newArrivals = products.filter(p => p.isNew).slice(0, 4);
-  const bestsellers = products.filter(p => p.isBestseller).slice(0, 4);
+  // Sort helper according to persistent admin drag-and-drop order
+  const sortSectionProducts = (items, orderList = []) => {
+    if (!orderList || orderList.length === 0) return items;
+    const orderMap = new Map();
+    orderList.forEach((id, idx) => orderMap.set(id, idx));
+
+    return [...items].sort((a, b) => {
+      const idxA = orderMap.has(a.id) ? orderMap.get(a.id) : 999999;
+      const idxB = orderMap.has(b.id) ? orderMap.get(b.id) : 999999;
+      return idxA - idxB;
+    });
+  };
+
+  // Only products where featured === true appear in New Arrivals
+  const featuredProducts = products.filter(p => p.featured || p.isNew);
+  const newArrivals = sortSectionProducts(featuredProducts, sectionOrders.newArrivals).slice(0, 8);
+
+  // Only products where bestseller === true appear in Bestseller Items
+  const bestsellerProducts = products.filter(p => p.bestseller || p.isBestseller);
+  const bestsellers = sortSectionProducts(bestsellerProducts, sectionOrders.bestsellers).slice(0, 8);
 
   const testimonials = [
     {
