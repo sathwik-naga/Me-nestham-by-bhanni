@@ -5,6 +5,21 @@ import { authService } from "../services/auth";
 import { clearAuthSession } from "../utils/authHelper";
 import { trackAuth } from "../services/analytics/analytics";
 
+import { db } from "../services/db";
+import { 
+  isValidAddress, 
+  isProfileOnboardingRequired, 
+  getOnboardingStep, 
+  shouldRedirectToOnboarding 
+} from "../utils/onboardingHelper";
+
+export { 
+  isValidAddress, 
+  isProfileOnboardingRequired, 
+  getOnboardingStep, 
+  shouldRedirectToOnboarding 
+};
+
 const AuthContext = createContext();
 
 export const AuthProvider = ({ children }) => {
@@ -13,6 +28,8 @@ export const AuthProvider = ({ children }) => {
   const [profile, setProfile] = useState(null);
   const [loading, setLoading] = useState(true);
   const [authNotification, setAuthNotification] = useState(null);
+  const [onboardingRequired, setOnboardingRequired] = useState(false);
+  const [onboardingStep, setOnboardingStep] = useState(1);
 
   // Helper to generate a bulletproof avatar URL fallback hierarchy
   const getAvatarUrl = (authUser, profileData) => {
@@ -27,47 +44,37 @@ export const AuthProvider = ({ children }) => {
 
   /**
    * Dedicated Atomic Profile Synchronization Engine
-   * Executes atomic DB upsert to sync profiles table with single call
+   * Executes atomic DB fetch to sync profiles table and addresses
    */
   const syncUserProfile = useCallback(async (authUser, providerName = "google") => {
     if (!authUser) return null;
 
     const email = authUser.email || "";
-    const fullName = authUser.user_metadata?.full_name || authUser.user_metadata?.name || email.split("@")[0] || "User";
+    const metaFullName = authUser.user_metadata?.full_name || authUser.user_metadata?.name || email.split("@")[0] || "";
     const avatarUrl = authUser.user_metadata?.avatar_url || authUser.user_metadata?.picture || null;
-    const phone = authUser.user_metadata?.phone || authUser.phone || "";
+    const metaPhone = authUser.user_metadata?.phone || authUser.phone || "";
     const now = new Date().toISOString();
 
     let dbProfile = null;
 
     try {
-      // 1. Single atomic DB upsert in public.profiles matching exact table schema
-      const profileUpdates = {
-        id: authUser.id,
-        full_name: fullName,
-        avatar_url: avatarUrl,
-        updated_at: now
-      };
-      if (phone) {
-        profileUpdates.phone = phone;
-      }
-
+      // 1. Fetch current profile from public.profiles
       const { data, error } = await supabase
         .from("profiles")
-        .upsert(profileUpdates, { onConflict: "id" })
-        .select()
-        .single();
+        .select("*")
+        .eq("id", authUser.id)
+        .maybeSingle();
 
       if (!error && data) {
         dbProfile = data;
       }
     } catch (err) {
-      console.warn("Supabase profiles table upsert warning, proceeding with backend profile fetch:", err);
+      console.warn("Supabase profiles table fetch warning:", err);
     }
 
     // 2. Fetch role & full record via backend /auth/me or DB profile
     let role = dbProfile?.role || "customer";
-    let phoneNum = dbProfile?.phone || phone;
+    let phoneNum = dbProfile?.phone || metaPhone;
 
     try {
       const result = await api.get("/auth/me");
@@ -80,19 +87,41 @@ export const AuthProvider = ({ children }) => {
       console.warn("Backend auth/me verification offline or using local state:", backendErr);
     }
 
+    // 3. Hydrate addresses from Supabase user_metadata or local customer store
+    let userAddresses = [];
+    if (Array.isArray(authUser.user_metadata?.addresses) && authUser.user_metadata.addresses.length > 0) {
+      userAddresses = authUser.user_metadata.addresses;
+      try {
+        const cust = authService.getUserProfile(authUser.id);
+        if (cust) {
+          cust.addresses = userAddresses;
+          db.saveCustomer(cust);
+        }
+      } catch (e) {}
+    } else {
+      try {
+        const cust = authService.getUserProfile(authUser.id);
+        userAddresses = cust?.addresses || [];
+      } catch (e) {
+        userAddresses = [];
+      }
+    }
+
+    const resolvedName = dbProfile?.full_name || metaFullName || "";
+
     const mergedProfile = {
       id: authUser.id,
       email,
-      full_name: dbProfile?.full_name || fullName,
-      name: dbProfile?.full_name || fullName,
+      full_name: resolvedName,
+      name: resolvedName,
       role,
       phone: phoneNum,
-      provider: dbProfile?.provider || providerName,
+      provider: providerName,
       avatar_url: getAvatarUrl(authUser, dbProfile),
       avatar: getAvatarUrl(authUser, dbProfile),
+      addresses: userAddresses,
       created_at: dbProfile?.created_at || now,
-      updated_at: now,
-      last_login_at: now
+      updated_at: dbProfile?.updated_at || now
     };
 
     const userObj = {
@@ -108,12 +137,11 @@ export const AuthProvider = ({ children }) => {
     setProfile(mergedProfile);
     localStorage.setItem("mn_current_user", JSON.stringify(userObj));
 
-    // Also sync local customer store fallback for non-destructive backwards compatibility
-    try {
-      authService.getUserProfile(authUser.id);
-    } catch (e) {
-      // ignore
-    }
+    // Automated Onboarding Requirement Check:
+    const req = isProfileOnboardingRequired(mergedProfile);
+    const step = getOnboardingStep(mergedProfile);
+    setOnboardingRequired(req);
+    setOnboardingStep(step);
 
     return mergedProfile;
   }, []);
@@ -157,30 +185,54 @@ export const AuthProvider = ({ children }) => {
     setLoading(true);
     setAuthNotification(null);
     try {
-      // 1. Authenticate via Backend 2FA Waterfall Endpoint
-      const response = await api.post('/auth/login', { email, password });
+      let authUser = null;
+      let authSession = null;
+      let backendErr = null;
 
-      if (response && response.data?.require2FA) {
-        // Pause login lifecycle, set pending2FA state, DO NOT grant full access token yet
-        setPending2FA({
-          pendingToken: response.data.pendingToken,
-          email: response.data.email,
-        });
-        setLoading(false);
-        return { require2FA: true, email: response.data.email };
+      // 1. Authenticate via Backend 2FA Waterfall Endpoint
+      try {
+        const response = await api.post('/auth/login', { email, password });
+
+        if (response && response.data?.require2FA) {
+          // Pause login lifecycle, set pending2FA state, DO NOT grant full access token yet
+          setPending2FA({
+            pendingToken: response.data.pendingToken,
+            email: response.data.email,
+          });
+          setLoading(false);
+          return { require2FA: true, email: response.data.email };
+        }
+
+        if (response?.data?.session) {
+          authSession = response.data.session;
+          authUser = response.data.user;
+        }
+      } catch (err) {
+        backendErr = err;
       }
 
-      // If backend returns immediate session fallback
-      if (response?.data?.session) {
-        setSession(response.data.session);
-        localStorage.setItem("access_token", response.data.session.access_token);
-        setUser(response.data.user);
-        setProfile(response.data.profile);
+      // If backend direct endpoint was unreachable or errored, try direct Supabase auth
+      if (!authSession) {
+        const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+        if (error) {
+          const errMsg = backendErr?.response?.data?.message || error.message || "Invalid credentials.";
+          throw new Error(errMsg);
+        }
+        authSession = data.session;
+        authUser = data.user;
+      }
+
+      if (authSession && authUser) {
+        setSession(authSession);
+        localStorage.setItem("access_token", authSession.access_token);
+        const synced = await syncUserProfile(authUser, "email");
         trackAuth("login");
+        setLoading(false);
+        return { user: authUser, profile: synced };
       }
 
       setLoading(false);
-      return response?.data?.user;
+      return authUser;
     } catch (err) {
       console.error("Login failed:", err);
       setAuthNotification({ type: "error", message: err.message || "Invalid credentials." });
@@ -205,16 +257,14 @@ export const AuthProvider = ({ children }) => {
       });
 
       if (response && response.data?.session) {
-        const { session, user: authUser, profile: authProfile } = response.data;
-        setSession(session);
-        localStorage.setItem("access_token", session.access_token);
-        setUser(authUser);
-        setProfile(authProfile);
-        localStorage.setItem("mn_current_user", JSON.stringify(authUser));
+        const { session: sess, user: authUser } = response.data;
+        setSession(sess);
+        localStorage.setItem("access_token", sess.access_token);
+        const synced = await syncUserProfile(authUser, "email");
         setPending2FA(null);
         trackAuth("login_2fa_success");
         setLoading(false);
-        return authUser;
+        return { user: authUser, profile: synced };
       }
 
       throw new Error("2FA verification succeeded but session token was not returned.");
@@ -264,15 +314,17 @@ export const AuthProvider = ({ children }) => {
         // Fall back to backend REST register API
         const signedUser = await authService.signup(name, email, password, phone);
         setUser(signedUser);
+        const synced = await syncUserProfile(signedUser, "email");
         setLoading(false);
-        return signedUser;
+        return { user: signedUser, profile: synced };
       }
 
       if (data.user) {
+        let synced = null;
         if (data.session) {
           setSession(data.session);
           localStorage.setItem("access_token", data.session.access_token);
-          await syncUserProfile(data.user, "email");
+          synced = await syncUserProfile(data.user, "email");
         } else if (!data.user.email_confirmed_at) {
           setAuthNotification({
             type: "info",
@@ -280,6 +332,8 @@ export const AuthProvider = ({ children }) => {
           });
         }
         trackAuth("signup");
+        setLoading(false);
+        return { user: data.user, profile: synced };
       }
 
       setLoading(false);
@@ -307,6 +361,8 @@ export const AuthProvider = ({ children }) => {
       setUser(null);
       setSession(null);
       setProfile(null);
+      setOnboardingRequired(false);
+      setOnboardingStep(1);
       setLoading(false);
       trackAuth("logout");
     }
@@ -319,7 +375,7 @@ export const AuthProvider = ({ children }) => {
     setLoading(true);
     try {
       await api.post('/auth/revoke-all-sessions');
-      showToast("All active sessions across devices have been revoked.");
+      setAuthNotification({ type: "success", message: "All active sessions across devices have been revoked." });
     } catch (err) {
       console.error("Failed to revoke global sessions:", err);
       throw err;
@@ -343,29 +399,134 @@ export const AuthProvider = ({ children }) => {
     }
   };
 
-  // Profile mutation helpers
+  // Profile mutation helpers with direct Supabase and local store synchronization
   const updateProfile = async (data) => {
     if (!user) return;
-    const updated = await authService.updateProfile(user.id, data);
-    setProfile(prev => ({ ...prev, ...updated }));
-    const activeUser = authService.getCurrentUser();
+    const fullName = data.full_name || data.name || profile?.full_name || profile?.name || "";
+    const phone = data.phone !== undefined ? data.phone : (profile?.phone || "");
+    const now = new Date().toISOString();
+
+    // 1. Update public.profiles in Supabase
+    try {
+      await supabase
+        .from("profiles")
+        .update({
+          full_name: fullName,
+          phone,
+          updated_at: now
+        })
+        .eq("id", user.id);
+    } catch (err) {
+      console.warn("Failed to update public.profiles:", err);
+    }
+
+    // 2. Update Supabase auth user metadata
+    try {
+      await supabase.auth.updateUser({
+        data: {
+          full_name: fullName,
+          phone
+        }
+      });
+    } catch (err) {
+      console.warn("Failed to update auth metadata:", err);
+    }
+
+    // 3. Update local customer store
+    await authService.updateProfile(user.id, {
+      ...data,
+      name: fullName,
+      phone
+    });
+
+    const nextProfile = {
+      ...profile,
+      full_name: fullName,
+      name: fullName,
+      phone,
+      updated_at: now
+    };
+
+    setProfile(nextProfile);
+    const activeUser = { ...user, name: fullName, phone };
     setUser(activeUser);
-    return updated;
+    localStorage.setItem("mn_current_user", JSON.stringify(activeUser));
+
+    // Recalculate onboarding status
+    const req = isProfileOnboardingRequired(nextProfile);
+    const step = getOnboardingStep(nextProfile);
+    setOnboardingRequired(req);
+    setOnboardingStep(step);
+
+    return nextProfile;
   };
 
   const saveAddress = async (address) => {
     if (!user) return;
     const updated = await authService.saveAddress(user.id, address);
-    setProfile(prev => ({ ...prev, addresses: updated.addresses }));
-    return updated.addresses;
+    const newAddresses = updated.addresses || [];
+
+    // Sync addresses to Supabase auth user metadata for persistent multi-device recovery
+    try {
+      await supabase.auth.updateUser({
+        data: { addresses: newAddresses }
+      });
+    } catch (err) {
+      console.warn("Failed to sync addresses to auth metadata:", err);
+    }
+
+    const nextProfile = {
+      ...profile,
+      addresses: newAddresses
+    };
+    setProfile(nextProfile);
+
+    // Recalculate onboarding status
+    const req = isProfileOnboardingRequired(nextProfile);
+    const step = getOnboardingStep(nextProfile);
+    setOnboardingRequired(req);
+    setOnboardingStep(step);
+
+    return newAddresses;
   };
 
   const deleteAddress = async (addressId) => {
     if (!user) return;
     const updated = await authService.deleteAddress(user.id, addressId);
-    setProfile(prev => ({ ...prev, addresses: updated.addresses }));
-    return updated.addresses;
+    const newAddresses = updated.addresses || [];
+
+    try {
+      await supabase.auth.updateUser({
+        data: { addresses: newAddresses }
+      });
+    } catch (err) {
+      console.warn("Failed to sync deleted address to auth metadata:", err);
+    }
+
+    const nextProfile = {
+      ...profile,
+      addresses: newAddresses
+    };
+    setProfile(nextProfile);
+
+    // Recalculate onboarding status
+    const req = isProfileOnboardingRequired(nextProfile);
+    const step = getOnboardingStep(nextProfile);
+    setOnboardingRequired(req);
+    setOnboardingStep(step);
+
+    return newAddresses;
   };
+
+  // Re-check onboarding status on demand
+  const recheckOnboardingStatus = useCallback((customProfile = null) => {
+    const target = customProfile || profile;
+    const req = isProfileOnboardingRequired(target);
+    const step = getOnboardingStep(target);
+    setOnboardingRequired(req);
+    setOnboardingStep(step);
+    return { onboardingRequired: req, onboardingStep: step };
+  }, [profile]);
 
   // Initialize auth & listen to onAuthStateChange
   useEffect(() => {
@@ -386,7 +547,10 @@ export const AuthProvider = ({ children }) => {
           const cachedUser = authService.getCurrentUser();
           if (token && cachedUser) {
             setUser(cachedUser);
-            setProfile(authService.getUserProfile(cachedUser.id));
+            const loadedProf = authService.getUserProfile(cachedUser.id);
+            setProfile(loadedProf);
+            setOnboardingRequired(isProfileOnboardingRequired(loadedProf));
+            setOnboardingStep(getOnboardingStep(loadedProf));
           }
         }
       } catch (err) {
@@ -412,6 +576,8 @@ export const AuthProvider = ({ children }) => {
         setUser(null);
         setSession(null);
         setProfile(null);
+        setOnboardingRequired(false);
+        setOnboardingStep(1);
         clearAuthSession();
       }
     });
@@ -437,6 +603,11 @@ export const AuthProvider = ({ children }) => {
         cancel2FA,
         isAdmin: profile?.role === "admin" || user?.role === "admin",
         isAuthenticated: !!user && !pending2FA,
+        onboardingRequired,
+        onboardingStep,
+        isProfileOnboardingRequired,
+        getOnboardingStep,
+        recheckOnboardingStatus,
         signInWithProvider,
         signInWithGoogle,
         signInWithEmail,

@@ -5,7 +5,7 @@ import { useAuth } from "../context/AuthContext";
 import { Loader2 } from "lucide-react";
 
 export default function ProtectedRoute({ children, adminOnly = false }) {
-  const { user, loading, isAdmin } = useAuth();
+  const { user, loading, isAdmin, onboardingRequired } = useAuth();
   const location = useLocation();
 
   if (loading) {
@@ -33,6 +33,12 @@ export default function ProtectedRoute({ children, adminOnly = false }) {
   if (adminOnly && !isAdmin) {
     // Redirect non-admins to the homepage
     return <Navigate to="/" replace />;
+  }
+
+  // Mandatory customer onboarding check:
+  // Non-admin customers with missing required profile/address data must complete onboarding
+  if (!isAdmin && onboardingRequired && !location.pathname.startsWith("/onboarding")) {
+    return <Navigate to="/onboarding" replace />;
   }
 
   return children;
